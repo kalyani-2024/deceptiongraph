@@ -1,9 +1,9 @@
 """FastAPI service over the facade.
 
 Read-only analysis is GET; anything that changes the deception posture or
-reports an intrusion is POST. There is no UI - this exists so the system can be
-driven by other software, including the agent tools in
-:mod:`deceptiongraph.agent`.
+reports an intrusion is POST. The same endpoints serve the web interface in
+``static/`` (mounted at ``/ui``, with ``/`` redirecting there), other software,
+and the agent tools in :mod:`deceptiongraph.agent`.
 
 Storage follows configuration (see :mod:`deceptiongraph.storage.backends`):
 
@@ -66,6 +66,41 @@ class ExperimentRequest(BaseModel):
     trials: int = Field(100, ge=1, le=5000)
     seed: int = 2024
     arms: list[str] | None = None
+    adversary: str = Field("naive", description="naive | cautious | learning")
+
+
+class SimulateRequest(BaseModel):
+    """Run one simulated intrusion through the live loop."""
+
+    seed: int | None = None
+    adversary: str = Field("naive", description="naive | cautious | learning")
+    max_steps: int = Field(10, ge=1, le=50)
+
+
+_EXPOSURE_LAYER = {"INTERNET": 1, "DMZ": 1, "INTERNAL": 2, "RESTRICTED": 3}
+
+
+def _network_files(config: Settings) -> list[Path]:
+    """Network definitions the UI can offer: bundled, prepared and generated.
+
+    ``DG_NETWORK_DIRS`` (path-separated) adds directories outside the project,
+    e.g. a LANL twin prepared on another drive.
+    """
+    import os
+
+    data = Path("data")
+    found: list[Path] = [Path(config.network_path)]
+    found += sorted((data / "networks").glob("*.yaml"))
+    found += sorted((data / "generated").glob("*.yaml"))
+    found += sorted(data.glob("**/network.yaml"))
+    for extra in filter(None, os.environ.get("DG_NETWORK_DIRS", "").split(os.pathsep)):
+        root = Path(extra)
+        found += sorted(root.glob("*.yaml")) + sorted(root.glob("*/network.yaml"))
+    unique: list[Path] = []
+    for path in found:
+        if path.exists() and path.resolve() not in {p.resolve() for p in unique}:
+            unique.append(path)
+    return unique
 
 
 class _Workspace:
@@ -105,7 +140,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     def workspace(network: str | None = None) -> _Workspace:
         """Load a network on first use, then reuse it."""
-        path = Path(network) if network else config.network_path
+        path = Path(network) if network else Path(config.network_path)
         key = str(path)
         if key not in workspaces:
             if not path.exists():
@@ -228,6 +263,155 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "trajectory": facade.predict_from(host_id, depth=depth).as_dict(),
         }
 
+    # -- views for the web interface ------------------------------------------
+
+    def live_decoys(ws: _Workspace) -> list:
+        if ws.mediator is not None:
+            return list(ws.mediator.live_assets)
+        if ws.facade.deployment is not None:
+            return list(ws.facade.deployment.assets)
+        return []
+
+    @app.get("/networks", tags=["ui"])
+    def networks() -> dict:
+        """Network files available to load."""
+        items = []
+        for path in _network_files(config):
+            label = (f"{path.parent.parent.name}/{path.parent.name}" if path.name == "network.yaml"
+                     else path.stem)
+            items.append({"path": str(path), "label": label,
+                          "default": path.resolve() == Path(config.network_path).resolve()})
+        return {"networks": items}
+
+    @app.get("/graph", tags=["ui"])
+    def graph(network: str | None = Query(None),
+              max_edges: int = Query(3000, ge=10, le=50000)) -> dict:
+        """Everything needed to draw the attack graph and the current posture."""
+        ws = workspace(network)
+        facade = ws.facade
+        model = facade.model
+        analysis_result = facade.analyse_network()
+        risk = {a.host_id: a for a in analysis_result.risk.assets}
+        worst = analysis_result.most_dangerous_path
+        worst_nodes = list(worst.nodes) if worst else []
+
+        nodes = [{"id": "INTERNET", "name": "Internet", "layer": 0, "exposure": "INTERNET",
+                  "criticality": 0.0, "crown_jewel": False, "risk": 0.0, "synthetic": True}]
+        for host in model.hosts.values():
+            asset = risk.get(host.id)
+            nodes.append({
+                "id": host.id, "name": host.name, "layer": _EXPOSURE_LAYER[host.exposure.value],
+                "exposure": host.exposure.value, "criticality": host.criticality,
+                "crown_jewel": host.is_crown_jewel, "os": host.os,
+                "risk": round(asset.score, 4) if asset else 0.0,
+                "compromise": round(asset.compromise_probability, 4) if asset else 0.0,
+            })
+
+        attack = facade.attack.graph()
+        on_worst = set(zip(worst_nodes, worst_nodes[1:]))
+        edges = sorted(
+            ({"source": s, "target": t, "probability": round(float(d["probability"]), 4),
+              "vector": d["vector"]} for s, t, d in attack.edges(data=True)),
+            key=lambda e: ((e["source"], e["target"]) in on_worst, e["probability"]),
+            reverse=True,
+        )
+        total_edges = len(edges)
+        edges = edges[:max_edges]
+
+        compromised: set[str] = set()
+        profiles = []
+        if ws.mediator is not None:
+            for profile in ws.mediator.profiler.profiles():
+                compromised.update(profile.hosts_seen)
+                profiles.append(profile.as_dict())
+
+        return {
+            "network": model.name,
+            "nodes": nodes,
+            "edges": edges,
+            "edges_total": total_edges,
+            "worst_path": worst_nodes,
+            "choke_points": analysis_result.choke_points,
+            "network_risk": round(analysis_result.risk.score, 4),
+            "decoys": [{"id": a.id, "kind": a.kind.value, "host_id": a.host_id,
+                        "name": a.lure.name, "state": a.state.value, "token": a.marker.token,
+                        "mimics": a.lure.mimics,
+                        "detection_probability": round(a.detection_probability, 4)}
+                       for a in live_decoys(ws)],
+            "compromised": sorted(compromised),
+            "profiles": profiles,
+            "deployed": ws.mediator is not None or ws.facade.deployment is not None,
+            "live": ws.mediator is not None,
+        }
+
+    @app.get("/hosts/{host_id}", tags=["ui"])
+    def host_detail(host_id: str, network: str | None = Query(None)) -> dict:
+        """One host: what it runs, what it holds, how exposed it is, where it leads."""
+        ws = workspace(network)
+        facade = ws.facade
+        host = facade.model.hosts.get(host_id)
+        if host is None:
+            raise HTTPException(404, f"unknown host: {host_id}")
+        asset = facade.risk.asset_risk(host_id)
+        return {
+            "id": host.id, "name": host.name, "ip": host.ip, "os": host.os,
+            "exposure": host.exposure.value, "criticality": host.criticality,
+            "crown_jewel": host.is_crown_jewel, "patch_level": host.patch_level,
+            "tags": list(host.tags),
+            "services": [{"name": s.name, "port": s.port, "version": s.version,
+                          "cves": [{"id": v.cve_id, "cvss": v.cvss} for v in s.vulnerabilities]}
+                         for s in host.services],
+            "credentials": [{"username": c.username, "kind": c.kind,
+                             "privilege": c.privilege.value, "strength": c.strength,
+                             "grants_access": list(c.grants_access)} for c in host.credentials],
+            "risk": asset.as_dict(),
+            "objective": facade.predictor.objective(host_id),
+            "next_hops": [h.as_dict() for h in facade.next_moves(host_id)[:6]],
+            "decoys": [a.as_dict() for a in live_decoys(ws) if a.host_id == host_id],
+        }
+
+    @app.post("/simulate", tags=["ui"])
+    def simulate(request: SimulateRequest, network: str | None = Query(None)) -> dict:
+        """One simulated intrusion against the live posture, hop by hop.
+
+        Runs through the real mediator, so decoys adapt and incidents open just
+        as they would for a sensor-reported event.
+        """
+        from ..runtime.adversary import adversary_for
+        from ..runtime.simulator import AttackSimulator
+
+        ws = workspace(network)
+        if ws.facade.deployment is None:
+            ws.facade.deploy_deception(budget=config.default_budget)
+        mediator = ws.ensure_mediator(config.max_total_decoys)
+        try:
+            adversary = adversary_for(request.adversary)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        simulator = AttackSimulator(ws.facade.repository, mediator=mediator, seed=request.seed,
+                                    max_steps=request.max_steps, adversary=adversary)
+        actor = f"sim-{len(mediator.profiler.actors) + 1}"
+        result = simulator.run(actor_id=actor)
+        steps = []
+        for step in result.steps:
+            entry = {"index": step.index, "source": step.source, "target": step.target,
+                     "succeeded": step.succeeded, "detected": step.detected,
+                     "decoy_id": step.decoy_id}
+            if step.reaction is not None and step.reaction.profile is not None:
+                entry["stage"] = step.reaction.profile.stage.value
+            if step.reaction is not None and step.reaction.adaptation is not None:
+                entry["adaptation"] = step.reaction.adaptation.describe()
+            steps.append(entry)
+        profile = mediator.profiler.profile(actor)
+        incident = mediator.incidents.for_actor(actor)
+        return record(ws, {
+            "actor_id": actor,
+            "result": result.as_dict(),
+            "steps": steps,
+            "profile": profile.as_dict() if profile else None,
+            "incident": incident.as_dict() if incident else None,
+        })
+
     # -- deception ---------------------------------------------------------
 
     @app.post("/deception/deploy", tags=["deception"])
@@ -333,7 +517,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Run the placement experiment. Slow - it is a Monte Carlo simulation."""
         from ..experiments.runner import DEFAULT_ARMS, ExperimentRunner
 
-        path = Path(network) if network else config.network_path
+        path = Path(network) if network else Path(config.network_path)
         if not path.exists():
             raise HTTPException(404, f"network definition not found: {path}")
         arms = tuple(request.arms) if request.arms else DEFAULT_ARMS
@@ -342,8 +526,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if unknown:
             raise HTTPException(422, f"unknown arms: {', '.join(unknown)}")
 
-        runner = ExperimentRunner(path, trials=request.trials, seed=request.seed)
         try:
+            runner = ExperimentRunner(path, trials=request.trials, seed=request.seed,
+                                      adversary=request.adversary)
             report = runner.run(budget=request.budget, arms=arms)
         except (ValueError, FileNotFoundError) as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -399,6 +584,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def report(network: str | None = Query(None)) -> dict:
         """Everything known about this network, as one document."""
         return workspace(network).facade.generate_report()
+
+    # -- web interface -------------------------------------------------------
+
+    static = Path(__file__).parent / "static"
+    if static.is_dir():
+        from fastapi.responses import RedirectResponse
+        from fastapi.staticfiles import StaticFiles
+
+        app.mount("/ui", StaticFiles(directory=static, html=True), name="ui")
+
+        @app.get("/", include_in_schema=False)
+        def root() -> RedirectResponse:
+            return RedirectResponse("/ui/")
 
     return app
 

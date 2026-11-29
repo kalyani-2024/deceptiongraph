@@ -640,7 +640,7 @@ def serve(
     port: int = typer.Option(8000, "--port", "-p", help="Port."),
     reload: bool = typer.Option(False, "--reload", help="Reload on code changes."),
 ) -> None:
-    """Start the HTTP API (no UI - it is a service for other software)."""
+    """Start the web interface and the HTTP API."""
     try:
         import uvicorn
     except ImportError as exc:  # pragma: no cover - depends on the install extra
@@ -655,7 +655,8 @@ def serve(
 
         os.environ["DG_NETWORK"] = str(network)
 
-    console.print(f"[green]DeceptionGraph API[/] on http://{host}:{port}  (docs at /docs)")
+    console.print(f"[green]DeceptionGraph[/]  interface http://{host}:{port}/   "
+                  f"API docs http://{host}:{port}/docs")
     uvicorn.run("deceptiongraph.api.app:app", host=host, port=port, reload=reload)
 
 

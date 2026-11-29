@@ -17,6 +17,9 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
+# Browser-automation scratch
+.playwright-mcp/
+
 # Editors / OS
 .vscode/
 .idea/

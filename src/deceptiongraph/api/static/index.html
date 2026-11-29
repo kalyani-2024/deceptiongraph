@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DeceptionGraph</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e14'/%3E%3Cpath d='M9 22l7-12 7 12' stroke='%232dd4bf' stroke-width='3' fill='none' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f59e0b'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 22l7-12 7 12" /><circle cx="16" cy="10" r="3" /></svg>
+      <span>DeceptionGraph</span>
+    </div>
+    <label class="field compact">
+      <span class="field-label">Network</span>
+      <select id="network"></select>
+    </label>
+    <div class="topstats">
+      <div class="stat"><span class="stat-label">Hosts</span><span id="stat-hosts" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Network risk</span><span id="stat-risk" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Live decoys</span><span id="stat-decoys" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Incidents</span><span id="stat-incidents" class="stat-value">–</span></div>
+    </div>
+    <div class="spacer"></div>
+    <div class="backends" id="backends"></div>
+    <div class="busy" id="busy" hidden></div>
+  </header>
+
+  <main class="layout">
+    <section class="canvas" id="canvas">
+      <svg id="graph" role="img" aria-label="Attack graph">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" class="arrowhead" />
+          </marker>
+          <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+            <feGaussianBlur stdDeviation="4" result="b" />
+            <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+          </filter>
+        </defs>
+        <g id="viewport">
+          <g id="layer-bands"></g>
+          <g id="layer-edges"></g>
+          <g id="layer-worst"></g>
+          <g id="layer-anim"></g>
+          <g id="layer-nodes"></g>
+        </g>
+      </svg>
+
+      <div class="zoom">
+        <button class="icon-btn" id="zoom-in" title="Zoom in">+</button>
+        <button class="icon-btn" id="zoom-out" title="Zoom out">−</button>
+        <button class="icon-btn" id="zoom-fit" title="Fit">⤢</button>
+      </div>
+
+      <div class="legend">
+        <span class="chip"><i class="dot" style="--c:var(--n-internet)"></i>Exposed</span>
+        <span class="chip"><i class="dot" style="--c:var(--n-internal)"></i>Internal</span>
+        <span class="chip"><i class="dot" style="--c:var(--n-restricted)"></i>Restricted</span>
+        <span class="chip"><i class="ring"></i>Crown jewel</span>
+        <span class="chip"><i class="diamond"></i>Decoy</span>
+        <span class="chip"><i class="dot" style="--c:var(--attack)"></i>Compromised</span>
+        <span class="chip"><i class="line" style="--c:var(--attack)"></i>Worst path</span>
+        <span class="sep"></span>
+        <span class="chip"><i class="line" style="--c:var(--v-perimeter)"></i>Perimeter</span>
+        <span class="chip"><i class="line" style="--c:var(--v-exploit)"></i>Exploit</span>
+        <span class="chip"><i class="line" style="--c:var(--v-credential)"></i>Credential</span>
+        <span class="chip"><i class="line" style="--c:var(--v-session)"></i>Session</span>
+      </div>
+
+      <aside class="inspector" id="inspector" hidden>
+        <header class="insp-head">
+          <div>
+            <div class="insp-title" id="insp-name"></div>
+            <div class="insp-sub" id="insp-sub"></div>
+          </div>
+          <button class="icon-btn" id="insp-close" title="Close">×</button>
+        </header>
+        <div class="insp-body" id="insp-body"></div>
+      </aside>
+
+      <div class="tooltip" id="tooltip" hidden></div>
+      <div class="banner" id="banner" hidden></div>
+    </section>
+
+    <aside class="side">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="defend" role="tab">Defend</button>
+        <button class="tab" data-tab="attack" role="tab">Attack</button>
+        <button class="tab" data-tab="evaluate" role="tab">Evaluate</button>
+      </nav>
+
+      <!-- Defend -->
+      <div class="panel active" data-panel="defend">
+        <div class="card">
+          <div class="row">
+            <label class="field grow">
+              <span class="field-label">Strategy</span>
+              <select id="strategy"></select>
+            </label>
+            <label class="field" style="width:88px">
+              <span class="field-label">Decoys</span>
+              <input type="number" id="budget" min="1" max="30" value="3">
+            </label>
+          </div>
+          <input type="range" id="budget-range" min="1" max="30" value="3">
+          <button class="btn primary block" id="deploy">Deploy decoys</button>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-label">Detection</span><span class="kpi-value" id="kpi-detect">–</span><div class="meter"><i id="kpi-detect-bar"></i></div></div>
+          <div class="kpi"><span class="kpi-label">Hops to detect</span><span class="kpi-value" id="kpi-hops">–</span></div>
+          <div class="kpi"><span class="kpi-label">Crown jewels covered</span><span class="kpi-value" id="kpi-jewels">–</span><div class="meter"><i id="kpi-jewels-bar"></i></div></div>
+          <div class="kpi"><span class="kpi-label">Residual risk</span><span class="kpi-value" id="kpi-residual">–</span></div>
+        </div>
+
+        <div class="section-head"><span>Decoys</span><span class="count" id="decoy-count">0</span></div>
+        <ul class="list" id="decoys"></ul>
+      </div>
+
+      <!-- Attack -->
+      <div class="panel" data-panel="attack">
+        <div class="card">
+          <span class="field-label">Attacker</span>
+          <div class="segmented" id="adversary">
+            <button data-value="naive" class="on">Naive</button>
+            <button data-value="cautious">Cautious</button>
+            <button data-value="learning">Learning</button>
+          </div>
+          <div class="row">
+            <button class="btn danger grow" id="launch">Launch attack</button>
+            <button class="btn ghost" id="reset" title="Redeploy and clear">Reset</button>
+          </div>
+        </div>
+
+        <div class="card" id="run-card" hidden>
+          <div class="run-head"><span class="pill" id="run-outcome"></span><span class="muted mono" id="run-actor"></span></div>
+          <div class="hops" id="run-path"></div>
+        </div>
+
+        <div class="card" id="profile-card" hidden>
+          <div class="section-head flush"><span>Attacker profile</span><span class="pill subtle" id="prof-soph"></span></div>
+          <div class="stages" id="prof-stages"></div>
+          <dl class="facts">
+            <dt>Objective</dt><dd class="mono" id="prof-objective">–</dd>
+            <dt>Next target</dt><dd class="mono" id="prof-next">–</dd>
+            <dt>Confidence</dt><dd id="prof-conf">–</dd>
+          </dl>
+        </div>
+
+        <div class="card">
+          <div class="row">
+            <label class="field grow">
+              <span class="field-label">Trip decoy</span>
+              <select id="trip-decoy"></select>
+            </label>
+            <button class="btn" id="trip" style="align-self:flex-end">Trip</button>
+          </div>
+        </div>
+
+        <div class="section-head"><span>Incidents</span><span class="count" id="incident-count">0</span></div>
+        <ul class="list" id="incidents"></ul>
+
+        <div class="section-head"><span>Events</span><span class="count" id="event-count">0</span></div>
+        <ul class="list feed" id="events"></ul>
+      </div>
+
+      <!-- Evaluate -->
+      <div class="panel" data-panel="evaluate">
+        <div class="card">
+          <div class="row">
+            <label class="field grow"><span class="field-label">Trials</span><input type="number" id="ev-trials" min="10" max="2000" value="200"></label>
+            <label class="field grow"><span class="field-label">Decoys</span><input type="number" id="ev-budget" min="1" max="30" value="3"></label>
+          </div>
+          <span class="field-label">Attacker</span>
+          <div class="segmented" id="ev-adversary">
+            <button data-value="naive" class="on">Naive</button>
+            <button data-value="cautious">Cautious</button>
+            <button data-value="learning">Learning</button>
+          </div>
+          <button class="btn primary block" id="ev-run">Run experiment</button>
+        </div>
+        <div class="card" id="ev-card" hidden>
+          <div class="section-head flush"><span>Detection rate</span><span class="muted" id="ev-meta"></span></div>
+          <div class="bars" id="ev-bars"></div>
+          <table class="table" id="ev-table">
+            <thead><tr><th>Strategy</th><th>Hops</th><th>Decoys</th><th>False/day</th><th>Jewels</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

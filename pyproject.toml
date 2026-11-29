@@ -53,6 +53,10 @@ dgraph = "deceptiongraph.cli.main:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# The web interface, served by the API at /ui.
+deceptiongraph = ["api/static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

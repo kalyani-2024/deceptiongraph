@@ -90,7 +90,7 @@ dgraph simulate   data/networks/campus.yaml -n 10    # watch the loop respond
 dgraph experiment data/networks/campus.yaml -t 300   # measure the strategies
 dgraph compare    data/networks/enterprise.yaml -b 2
 dgraph report     data/networks/enterprise.yaml -o report.json
-dgraph serve      --port 8000                        # HTTP API (no UI)
+dgraph serve      --port 8000                        # web interface + HTTP API
 
 # Real inventories, real data, research
 dgraph import nmap  scan.xml -z zones.yaml -o net.yaml   # from an nmap scan
@@ -565,10 +565,34 @@ print(reaction.describe())
 print(mediator.status())
 ```
 
+## Web interface
+
+`dgraph serve`, then open http://127.0.0.1:8000/. The interface is served by
+the API itself (`api/static/`, plain HTML/CSS/JS, no build step):
+
+- **Graph:** the attack graph in exposure layers, with node size by value,
+  edges by attack vector and likelihood, the worst path, crown jewels, decoys
+  and compromised hosts. Pan, zoom, and hover to trace a host's routes. Click
+  a host for its risk, services and CVEs, cached credentials, likely next
+  moves and decoys.
+- **Defend:** pick a strategy and a decoy budget, deploy, and read the
+  coverage.
+- **Attack:** launch a simulated intrusion (naive, cautious or learning
+  attacker) and watch it move hop by hop. The panel shows the attacker
+  profile, incidents and events, and the decoys re-place as the loop adapts.
+  You can also trip a decoy by hand.
+- **Evaluate:** run the placement experiment and compare detection rates with
+  95% intervals.
+
+Any network file under `data/` is offered. Set `DG_NETWORK_DIRS` to add
+others, e.g. `DG_NETWORK_DIRS=D:/lanl dgraph serve` for the prepared LANL
+twins. 500-host networks render as a grid per layer, with the 1,500 likeliest
+attack edges.
+
 ## HTTP API
 
-`dgraph serve`, then `/docs` for the OpenAPI UI. There is no front end — this
-is a service for other software.
+`/docs` has the OpenAPI reference. The web interface uses the same endpoints,
+plus `/networks`, `/graph`, `/hosts/{id}` and `/simulate`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
