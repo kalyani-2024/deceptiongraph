@@ -5,25 +5,30 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DeceptionGraph</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e14'/%3E%3Cpath d='M9 22l7-12 7 12' stroke='%232dd4bf' stroke-width='3' fill='none' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='10' r='3' fill='%23f59e0b'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="app.css">
+  <!-- Bump ?v= whenever app.css or app.js change, so browsers don't keep a stale cached copy. -->
+  <link rel="stylesheet" href="app.css?v=2.2">
+  <script>document.documentElement.dataset.theme = localStorage.getItem("dg-theme") || "dark";</script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 22l7-12 7 12" /><circle cx="16" cy="10" r="3" /></svg>
-      <span>DeceptionGraph</span>
+      <span class="brand-text"><span>DeceptionGraph</span><span class="brand-sub">Adaptive cyber-deception</span></span>
     </div>
     <label class="field compact">
       <span class="field-label">Network</span>
       <select id="network"></select>
     </label>
     <div class="topstats">
-      <div class="stat"><span class="stat-label">Hosts</span><span id="stat-hosts" class="stat-value">–</span></div>
-      <div class="stat"><span class="stat-label">Network risk</span><span id="stat-risk" class="stat-value">–</span></div>
-      <div class="stat"><span class="stat-label">Live decoys</span><span id="stat-decoys" class="stat-value">–</span></div>
-      <div class="stat"><span class="stat-label">Incidents</span><span id="stat-incidents" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Hosts <span class="info" tabindex="0" data-tip="How many computers are in this network.">i</span></span><span id="stat-hosts" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Network risk <span class="info" tabindex="0" data-tip="How likely an attacker is to reach the most valuable computer, times how bad that would be. 0 = safe, 1 = very exposed.">i</span></span><span id="stat-risk" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Live decoys <span class="info" tabindex="0" data-tip="Traps currently placed in the network: fake passwords, fake files and fake servers that only an attacker would touch.">i</span></span><span id="stat-decoys" class="stat-value">–</span></div>
+      <div class="stat"><span class="stat-label">Incidents <span class="info" tabindex="0" data-tip="Alerts raised for the security team because someone touched a decoy.">i</span></span><span id="stat-incidents" class="stat-value">–</span></div>
     </div>
     <div class="spacer"></div>
+    <button class="btn guide-btn" id="guide-btn" title="A one-minute tour of the screen">? <span class="long">Guide me</span><span class="short">Guide</span></button>
+    <button class="btn ghost faq-btn" id="faq-btn" title="How the numbers are measured, and what this cannot show"><span class="long">Method &amp; limits</span><span class="short">Limits</span></button>
+    <button class="btn ghost theme-btn" id="theme-btn" title="Switch between dark and light. Light is easier to read on a projector.">☀ Light</button>
     <div class="backends" id="backends"></div>
     <div class="busy" id="busy" hidden></div>
   </header>
@@ -34,6 +39,9 @@
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
             <path d="M0 0L10 5L0 10z" class="arrowhead" />
+          </marker>
+          <marker id="arrow-decoy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" class="arrowhead-decoy" />
           </marker>
           <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
             <feGaussianBlur stdDeviation="4" result="b" />
@@ -46,6 +54,7 @@
           <g id="layer-worst"></g>
           <g id="layer-anim"></g>
           <g id="layer-nodes"></g>
+          <g id="layer-adapt"></g>
         </g>
       </svg>
 
@@ -54,6 +63,7 @@
         <button class="icon-btn" id="zoom-out" title="Zoom out">−</button>
         <button class="icon-btn" id="zoom-fit" title="Fit">⤢</button>
       </div>
+      <div class="canvas-hint">Click a computer for details · Scroll to zoom · Drag to move</div>
 
       <div class="legend">
         <span class="chip"><i class="dot" style="--c:var(--n-internet)"></i>Exposed</span>
@@ -87,9 +97,9 @@
 
     <aside class="side">
       <nav class="tabs" role="tablist">
-        <button class="tab active" data-tab="defend" role="tab">Defend</button>
-        <button class="tab" data-tab="attack" role="tab">Attack</button>
-        <button class="tab" data-tab="evaluate" role="tab">Evaluate</button>
+        <button class="tab active" data-tab="defend" role="tab"><span class="step-num">1</span>Defend</button>
+        <button class="tab" data-tab="attack" role="tab"><span class="step-num">2</span>Attack</button>
+        <button class="tab" data-tab="evaluate" role="tab"><span class="step-num">3</span>Evaluate</button>
       </nav>
 
       <!-- Defend -->
@@ -97,38 +107,54 @@
         <div class="card">
           <div class="row">
             <label class="field grow">
-              <span class="field-label">Strategy</span>
+              <span class="field-label">Strategy <span class="info" tabindex="0" data-tip="How the system chooses where to put the traps.">i</span></span>
               <select id="strategy"></select>
             </label>
             <label class="field" style="width:88px">
-              <span class="field-label">Decoys</span>
+              <span class="field-label">Decoys <span class="info" tabindex="0" data-tip="How many traps you can afford to place.">i</span></span>
               <input type="number" id="budget" min="1" max="30" value="3">
             </label>
           </div>
+          <p class="hint" id="strategy-hint"></p>
           <input type="range" id="budget-range" min="1" max="30" value="3">
           <button class="btn primary block" id="deploy">Deploy decoys</button>
         </div>
 
-        <div class="kpis">
-          <div class="kpi"><span class="kpi-label">Detection</span><span class="kpi-value" id="kpi-detect">–</span><div class="meter"><i id="kpi-detect-bar"></i></div></div>
-          <div class="kpi"><span class="kpi-label">Hops to detect</span><span class="kpi-value" id="kpi-hops">–</span></div>
-          <div class="kpi"><span class="kpi-label">Crown jewels covered</span><span class="kpi-value" id="kpi-jewels">–</span><div class="meter"><i id="kpi-jewels-bar"></i></div></div>
-          <div class="kpi"><span class="kpi-label">Residual risk</span><span class="kpi-value" id="kpi-residual">–</span></div>
+        <div class="empty-hint" id="defend-empty" hidden>
+          <div><b>Start here.</b> The network has no traps yet. Place some to protect it.</div>
+          <button class="btn primary block" id="quick-deploy">Deploy 3 decoys now</button>
         </div>
 
-        <div class="section-head"><span>Decoys</span><span class="count" id="decoy-count">0</span></div>
+        <div class="kpis">
+          <div class="kpi"><span class="kpi-label">Detection <span class="info" tabindex="0" data-tip="Worst case: the chance of catching an attacker on the crown-jewel route they are most likely to get through uncaught, with the traps staying where they are. An attacker would pick that route, so it is the honest headline. See each route below.">i</span></span><span class="kpi-value" id="kpi-detect">–</span><div class="meter"><i id="kpi-detect-bar"></i></div><span class="kpi-sub" id="kpi-detect-sub"></span></div>
+          <div class="kpi"><span class="kpi-label">Hops to detect <span class="info" tabindex="0" data-tip="How many computers the attacker gets through before a trap catches them. Lower is better: they are caught earlier.">i</span></span><span class="kpi-value" id="kpi-hops">–</span><span class="kpi-sub" id="kpi-hops-sub"></span></div>
+          <div class="kpi"><span class="kpi-label">Crown jewels covered <span class="info" tabindex="0" data-tip="Share of the most valuable computers whose attack routes pass at least one trap.">i</span></span><span class="kpi-value" id="kpi-jewels">–</span><div class="meter"><i id="kpi-jewels-bar"></i></div></div>
+          <div class="kpi"><span class="kpi-label">Residual risk <span class="info" tabindex="0" data-tip="Risk left over: the chance an attacker reaches a crown jewel without touching any trap. Lower is better.">i</span></span><span class="kpi-value" id="kpi-residual">–</span></div>
+        </div>
+        <div class="routes-card card" id="routes-card" hidden>
+          <div class="section-head flush"><span>Each crown jewel <span class="info" tabindex="0" data-tip="The most likely route to each valuable computer, and the chance the traps on it catch the attacker. 'Weakest' is the route an attacker is most likely to get through uncaught (it weighs both the traps and how easy the route is). The headline Detection is that route's figure.">i</span></span></div>
+          <div class="routes" id="routes"></div>
+          <p class="hint route-warn" id="routes-warn" hidden></p>
+        </div>
+
+        <p class="hint kpi-note">These scores are for traps that <b>stay put</b>, against the worst-protected route. During a real attack the traps also <b>move</b>, which catches more attackers: compare them in <a href="#" id="goto-eval">Evaluate</a>.</p>
+
+        <button class="btn next-step" id="next-attack" hidden>Next: <b>2 · Launch an attack</b> →</button>
+
+        <div class="section-head"><span>Decoys <span class="info" tabindex="0" data-tip="Each trap: where it sits, and which real computer it pretends to be. KEY = fake password, DOC = fake file, NET = fake server.">i</span></span><span class="count" id="decoy-count">0</span></div>
         <ul class="list" id="decoys"></ul>
       </div>
 
       <!-- Attack -->
       <div class="panel" data-panel="attack">
         <div class="card">
-          <span class="field-label">Attacker</span>
+          <span class="field-label">Attacker <span class="info" tabindex="0" data-tip="What kind of hacker to simulate. Whatever you pick, the decoys adapt as soon as one is touched.">i</span></span>
           <div class="segmented" id="adversary">
             <button data-value="naive" class="on">Naive</button>
             <button data-value="cautious">Cautious</button>
             <button data-value="learning">Learning</button>
           </div>
+          <p class="hint" id="adversary-hint"></p>
           <div class="row">
             <button class="btn danger grow" id="launch">Launch attack</button>
             <button class="btn ghost" id="reset" title="Redeploy and clear">Reset</button>
@@ -140,30 +166,37 @@
           <div class="hops" id="run-path"></div>
         </div>
 
+        <div class="card story-card" id="story-card" hidden>
+          <div class="section-head flush"><span>What just happened <span class="info" tabindex="0" data-tip="The last attack, step by step, in plain words.">i</span></span></div>
+          <ol class="story" id="story"></ol>
+          <button class="btn next-step" id="next-eval">Next: <b>3 · Prove it works</b> →</button>
+        </div>
+
         <div class="card" id="profile-card" hidden>
-          <div class="section-head flush"><span>Attacker profile</span><span class="pill subtle" id="prof-soph"></span></div>
+          <div class="section-head flush"><span>Attacker profile <span class="info" tabindex="0" data-tip="What the system has worked out about the attacker from the traps they touched.">i</span></span><span class="pill subtle" id="prof-soph"></span></div>
           <div class="stages" id="prof-stages"></div>
+          <p class="hint" id="prof-stage-hint"></p>
           <dl class="facts">
-            <dt>Objective</dt><dd class="mono" id="prof-objective">–</dd>
-            <dt>Next target</dt><dd class="mono" id="prof-next">–</dd>
-            <dt>Confidence</dt><dd id="prof-conf">–</dd>
+            <dt>Objective <span class="info" tabindex="0" data-tip="The valuable computer the attacker seems to be heading for.">i</span></dt><dd class="mono" id="prof-objective">–</dd>
+            <dt>Next target <span class="info" tabindex="0" data-tip="Where the system predicts the attacker will go next. New traps are placed there.">i</span></dt><dd class="mono" id="prof-next">–</dd>
+            <dt>Confidence <span class="info" tabindex="0" data-tip="How sure the system is about this profile. It grows with every trap the attacker touches.">i</span></dt><dd id="prof-conf">–</dd>
           </dl>
         </div>
 
         <div class="card">
           <div class="row">
             <label class="field grow">
-              <span class="field-label">Trip decoy</span>
+              <span class="field-label">Trip decoy <span class="info" tabindex="0" data-tip="Pretend an attacker used this fake password, to see how the system reacts. Handy in a demo when an attack wasn't caught.">i</span></span>
               <select id="trip-decoy"></select>
             </label>
             <button class="btn" id="trip" style="align-self:flex-end">Trip</button>
           </div>
         </div>
 
-        <div class="section-head"><span>Incidents</span><span class="count" id="incident-count">0</span></div>
+        <div class="section-head"><span>Incidents <span class="info" tabindex="0" data-tip="Alerts for the security team. Colour shows severity: blue low, amber medium, red high.">i</span></span><span class="count" id="incident-count">0</span></div>
         <ul class="list" id="incidents"></ul>
 
-        <div class="section-head"><span>Events</span><span class="count" id="event-count">0</span></div>
+        <div class="section-head"><span>Events <span class="info" tabindex="0" data-tip="Everything the system observed, newest first.">i</span></span><span class="count" id="event-count">0</span></div>
         <ul class="list feed" id="events"></ul>
       </div>
 
@@ -171,9 +204,10 @@
       <div class="panel" data-panel="evaluate">
         <div class="card">
           <div class="row">
-            <label class="field grow"><span class="field-label">Trials</span><input type="number" id="ev-trials" min="10" max="2000" value="200"></label>
+            <label class="field grow"><span class="field-label">Trials <span class="info" tabindex="0" data-tip="How many simulated attacks to run against each strategy. More trials give a more reliable answer.">i</span></span><input type="number" id="ev-trials" min="10" max="2000" value="200"></label>
             <label class="field grow"><span class="field-label">Decoys</span><input type="number" id="ev-budget" min="1" max="30" value="3"></label>
           </div>
+          <p class="hint">Runs the same attacks against every strategy and compares how many each one catches.</p>
           <span class="field-label">Attacker</span>
           <div class="segmented" id="ev-adversary">
             <button data-value="naive" class="on">Naive</button>
@@ -183,10 +217,12 @@
           <button class="btn primary block" id="ev-run">Run experiment</button>
         </div>
         <div class="card" id="ev-card" hidden>
-          <div class="section-head flush"><span>Detection rate</span><span class="muted" id="ev-meta"></span></div>
+          <p class="verdict" id="ev-verdict"></p>
+          <div class="section-head flush"><span>Detection rate <span class="info" tabindex="0" data-tip="Share of simulated attacks each strategy caught.">i</span></span><span class="muted" id="ev-meta"></span></div>
           <div class="bars" id="ev-bars"></div>
+          <p class="hint"><b>adaptive</b> = the attack-path placement plus traps that move during the attack (what the Attack tab does). The others stay put. Grey = <b>random</b>, the baseline to beat. The thin bracket on each bar is the 95% margin of error: bars whose brackets overlap are not really different.</p>
           <table class="table" id="ev-table">
-            <thead><tr><th>Strategy</th><th>Hops</th><th>Decoys</th><th>False/day</th><th>Jewels</th></tr></thead>
+            <thead><tr><th>Strategy</th><th title="Computers the attacker got through before being caught. Lower is better.">Hops</th><th title="Traps used. Adaptive adds traps during the attack.">Decoys</th><th title="False alarms per day.">False/day</th><th title="Share of crown jewels protected.">Jewels</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -195,6 +231,100 @@
   </main>
 
   <div class="toast" id="toast" hidden></div>
-  <script src="app.js"></script>
+  <div class="tip" id="tip" hidden></div>
+
+  <div class="modal" id="faq" hidden>
+    <div class="modal-card" role="dialog" aria-labelledby="faq-title">
+      <header class="modal-head">
+        <div>
+          <div class="tour-step">Method &amp; limits</div>
+          <div class="modal-title" id="faq-title">How the numbers are measured, and what they cannot show</div>
+        </div>
+        <button class="icon-btn" id="faq-close" title="Close">×</button>
+      </header>
+      <div class="modal-body">
+        <details open>
+          <summary>Is this a real network or a simulation?</summary>
+          <p>The attacks on this screen are <b>simulated</b>. The networks are digital twins described in YAML files: computers, services, known vulnerabilities (CVEs) and stored passwords. A twin can also be built from a real nmap scan or CMDB export (<code>dgraph import</code>). The system was also tested on <b>real attack data</b> (see below), but not deployed on a live network.</p>
+        </details>
+        <details>
+          <summary>Why does Detection sometimes show 0%?</summary>
+          <p>The headline is a <b>worst case</b>: the crown-jewel route an attacker is most likely to get through uncaught. On <b>campus</b> there are two crown jewels. With 3 traps, attack-path spends all of them on the route to finance-db (48%), leaving the route to hr-db unguarded (0%), so the headline is 0%. The <b>Each crown jewel</b> card shows this. With 5 traps it rises to 30%; the <b>risk</b> strategy covers both jewels even with 3. Reporting the worst case, not the average, is deliberate: an attacker picks the weakest route.</p>
+        </details>
+        <details>
+          <summary>A single random placement scored higher than attack-path. Doesn't that break the result?</summary>
+          <p>No. Deploying <b>random</b> on the Defend tab is <b>one random draw</b>, and one lucky draw can land traps well. That is exactly why the claim is made in <b>Evaluate</b>, which averages hundreds of attacks with a margin of error; there, random is consistently at or near the bottom.</p>
+        </details>
+        <details>
+          <summary>Why does Defend show a low number but Evaluate ~52%?</summary>
+          <p>They measure different things. <b>Defend</b> scores traps that <b>stay put</b>, against the worst-protected route. <b>Evaluate</b> runs hundreds of attacks, and its <b>adaptive</b> strategy moves the traps once one is touched. The gap between the two is the value of adaptation.</p>
+        </details>
+        <details>
+          <summary>Where is "adaptive" in the strategy list?</summary>
+          <p>Adaptive is not a placement rule; it is what happens after placement. It starts from the <b>attack-path</b> placement, then moves traps as the attacker is profiled. Launching an attack in the Attack tab always runs this adaptive loop on top of whichever strategy you deployed.</p>
+        </details>
+        <details>
+          <summary>Is the comparison fair?</summary>
+          <ul>
+            <li>Every strategy faces <b>the same attacks</b>: they share the same random seed, so differences come from where the traps are, not from luck.</li>
+            <li><b>Random placement</b> is always included as the baseline. A strategy that cannot beat random is not shown to work.</li>
+            <li>Results carry a <b>95% margin of error</b>. A win inside that margin is reported as "no real difference", never as a win.</li>
+            <li>Adaptive uses about 2 more traps on average (the table's Decoys column), and this is shown, not hidden.</li>
+          </ul>
+        </details>
+        <details>
+          <summary>Isn't the simulated attacker too easy?</summary>
+          <p>Yes, the default <b>naive</b> attacker never notices traps, so its numbers are a <b>best case</b>. Two harder attackers are included: <b>cautious</b> can spot an unconvincing trap, and <b>learning</b> also remembers traps between attacks. Against the learning attacker detection falls by half or more, but the <b>ranking of strategies stays the same</b> and adaptive keeps the most of its performance (README: 0.53 naive → 0.48 cautious → 0.23 learning, vs 0.21 → 0.18 → 0.06 for random).</p>
+        </details>
+        <details>
+          <summary>Where do the probabilities come from?</summary>
+          <p>Exploit chances come from each vulnerability's CVSS score. Some numbers (e.g. the 0.35 chance of hijacking a session) are <b>judgement calls</b>, documented in the code. To check they don't decide the result, a <b>sensitivity analysis</b> varied each one from half to 1.5× its value: adaptive won at <b>every setting of every parameter</b> (<code>dgraph sensitivity</code>).</p>
+        </details>
+        <details>
+          <summary>Has it been tested on real attacks?</summary>
+          <p>Yes, on the public <b>LANL</b> dataset: 58 days of real logs from Los Alamos National Laboratory with a labelled red-team attack. Models were trained on the first half of the attack and tested on the second half.</p>
+          <ul>
+            <li>The machine-learning <b>detector</b> caught <b>70%</b> of the attacker's logons vs <b>22%</b> for the standard rule-based method, at the same false-alarm rate (0.01%).</li>
+            <li>The machine-learning <b>trap placement</b> put a trap in the attacker's path by their <b>3rd logon, within about 20 minutes</b>, using 5 traps. Random placement took about 32 hours.</li>
+          </ul>
+          <p class="muted">Caveat: LANL had no real traps, so this measures whether the attacker <i>reached</i> a computer with a trap, not whether they took the bait. And it is one red team, not attackers in general.</p>
+        </details>
+        <details>
+          <summary>Does it work on bigger networks?</summary>
+          <p>On generated networks of 50–400 computers, every informed strategy keeps beating random, by more as the network grows. Adaptive and risk-based placement share the top; at that trial count their difference is within the margin of error. Analysis stays under half a second at 400 computers (<code>dgraph scale</code>).</p>
+        </details>
+        <details>
+          <summary>What about false alarms?</summary>
+          <p>Traps rarely false-alarm, because staff have no reason to touch them. The <b>False/day</b> column is an <b>estimate</b> from each trap type's assumed false-alarm rate, not a measurement. On LANL the detector's false alarms were measured: about 855 a day out of 1.8 million normal logons, which is why it is paired with traps.</p>
+        </details>
+        <details>
+          <summary>What can't this project show?</summary>
+          <ul>
+            <li>It has <b>not been deployed on a live network</b>; everything runs offline or in a lab.</li>
+            <li>The cautious and learning attackers are <b>plausible, not measured</b> from real intruders.</li>
+            <li>The real-data test covers <b>one red team</b>. A second dataset (e.g. DARPA OpTC) would show whether the results generalise.</li>
+            <li>A "centrality" strategy was <b>no better than random</b>, and attack-path, strong in simulation, was <b>weak on real data</b>. Both are reported as negative results.</li>
+          </ul>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <div class="tour" id="tour" hidden>
+    <div class="tour-shade" id="tour-shade"></div>
+    <div class="tour-hl" id="tour-hl"></div>
+    <div class="tour-card" id="tour-card" role="dialog" aria-live="polite">
+      <div class="tour-step" id="tour-step"></div>
+      <div class="tour-title" id="tour-title"></div>
+      <div class="tour-text" id="tour-text"></div>
+      <div class="tour-nav">
+        <button class="btn ghost" id="tour-skip">Close</button>
+        <div class="spacer"></div>
+        <button class="btn" id="tour-back">Back</button>
+        <button class="btn primary" id="tour-next">Next</button>
+      </div>
+    </div>
+  </div>
+  <script src="app.js?v=2.2"></script>
 </body>
 </html>
