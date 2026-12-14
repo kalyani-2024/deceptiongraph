@@ -62,7 +62,7 @@ pip install -e ".[all]"            # or just ".[dev]" for the core
 dgraph serve                       # web interface at http://127.0.0.1:8000/ui/
 ```
 
-**IP address:** `127.0.0.1` (port `8000`). Live demo: http://127.0.0.1:8000/ui/
+**IP address:** `172.16.29.69`
 
 To open the demo from another computer, start it with
 `dgraph serve --host 0.0.0.0`, find the server's IP address (`hostname -I` on
