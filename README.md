@@ -23,7 +23,7 @@ Asset discovery  ->  Graph builder  ->  ATTACK GRAPH
                                     Adaptation loop
 ```
 
-**455 tests need no services**, plus 16 integration tests that run against
+**467 tests need no services**, plus 16 integration tests that run against
 real Neo4j, PostgreSQL and Redis containers. The databases are optional: with
 none configured the whole system runs in memory.
 
@@ -51,11 +51,18 @@ command wrote, with the command that reproduces it.
 
 ## Install
 
+Needs Python 3.12 or later.
+
 ```bash
+git clone https://github.com/milimohan18/deceptiongraph
+cd deceptiongraph
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -e ".[all]"            # or just ".[dev]" for the core
+dgraph serve                       # web interface at http://127.0.0.1:8000/ui/
 ```
+
+**Live demo:** http://IP-ADDRESS:8000/ui/
 
 Or with the full stack behind it:
 
@@ -567,22 +574,38 @@ print(mediator.status())
 
 ## Web interface
 
-`dgraph serve`, then open http://127.0.0.1:8000/. The interface is served by
-the API itself (`api/static/`, plain HTML/CSS/JS, no build step):
+`dgraph serve`, then open http://127.0.0.1:8000/ui/ (`--port 9000` for another
+port, `--host 0.0.0.0` to reach it from other machines). The interface is
+served by the API itself (`api/static/`, plain HTML/CSS/JS, no build step, no
+internet access needed). The three numbered tabs follow the argument of the
+project:
 
 - **Graph:** the attack graph in exposure layers, with node size by value,
   edges by attack vector and likelihood, the worst path, crown jewels, decoys
   and compromised hosts. Pan, zoom, and hover to trace a host's routes. Click
   a host for its risk, services and CVEs, cached credentials, likely next
   moves and decoys.
-- **Defend:** pick a strategy and a decoy budget, deploy, and read the
-  coverage.
-- **Attack:** launch a simulated intrusion (naive, cautious or learning
-  attacker) and watch it move hop by hop. The panel shows the attacker
-  profile, incidents and events, and the decoys re-place as the loop adapts.
+- **1 Defend:** pick a strategy and a decoy budget, deploy, and read the
+  coverage. The headline detection figure is the worst case across crown
+  jewels, so a card lists each crown jewel's own coverage and flags any route
+  with no trap (on `campus` with attack-path and 3 decoys: finance-db 48%,
+  hr-db 0%, headline 0%; with 5 decoys, 30%).
+- **2 Attack:** launch a simulated intrusion (naive, cautious or learning
+  attacker) and watch it move hop by hop. Decoy moves are animated, a "What
+  just happened" card narrates each step and why the traps moved, and the
+  panel shows the attacker profile, kill-chain stage, incidents and events.
   You can also trip a decoy by hand.
-- **Evaluate:** run the placement experiment and compare detection rates with
-  95% intervals.
+- **3 Evaluate:** run the placement experiment (200 trials, seed 2024 by
+  default) and compare detection rates with 95% intervals, with a one-line
+  verdict on whether the best strategy beats random outside the margin of
+  error.
+
+For presenting: **Guide me** starts a 13-step tour of the screen, every figure
+has an (i) tip in plain language, **Method & limits** answers the obvious
+questions (simulation or real, why 0%, is the comparison fair, known limits),
+and a light theme suits projectors. The layout fits screens from 1024 to 1920
+pixels wide. If a page looks out of date after an update, reload with
+Ctrl+Shift+R.
 
 Any network file under `data/` is offered. Set `DG_NETWORK_DIRS` to add
 others, e.g. `DG_NETWORK_DIRS=D:/lanl dgraph serve` for the prepared LANL
@@ -748,7 +771,7 @@ src/deceptiongraph/
   datasets/      LANL adapter: streaming parser, features, twin builder
   ml/            detector, target ranker + `ml` strategy, sensor, replay,
                  evaluation against the real red team
-  api/           FastAPI service
+  api/           FastAPI service; api/static/ is the web interface
   agent/         MCP-style tool surface
   discovery/     nmap XML and CMDB CSV importers
   cli/           dgraph, dgraph lanl, dgraph db, dgraph import, research commands
@@ -761,13 +784,13 @@ deploy/          Prometheus config for the observability profile
 data/lanl/       written by `dgraph lanl prepare` (git-ignored)
 models/          written by `dgraph lanl train` (git-ignored)
 docs/            PlantUML: architecture, patterns, adaptation loop, attack graph
-tests/           455 unit tests; tests/integration/ 16 against live servers
+tests/           467 unit tests; tests/integration/ 16 against live servers
 ```
 
 ## Tests
 
 ```bash
-pytest                              # 455 tests, no services, under a minute
+pytest                              # 467 tests, no services, under a minute
 .\scripts\integration.ps1           # + 16 against real Neo4j/PostgreSQL/Redis
 pytest --cov=deceptiongraph         # with coverage
 ```
